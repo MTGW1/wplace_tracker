@@ -1,0 +1,57 @@
+{
+  "wait_minutes": 60,
+  "rpm": 30,
+  "info_rpm": 20,
+  "pic_size": 1000,
+  "regions": [
+    {
+      "name": "番茄小孩",
+      "desc": "示例：离散区块列表",
+      "chunks": [
+        [1713, 788],
+        [1714, 788],
+        [1713, 789],
+        [1714, 789],
+        [1715, 789],
+        [1714, 790],
+        [1715, 790]
+      ],
+      "projects": [
+        {
+          "name": "红豆",
+          "save_dir": "D:\\programs\\wplace_tracker\\images\\hongdou",
+          "image_path": "D:\\新建文件夹\\converted_1761967099556.png",
+          "base_coord": {
+            "tl_x": 1713,
+            "tl_y": 788,
+            "px_x": 525,
+            "px_y": 478
+          },
+          "stats": { "colors": true, "contributors": true, "max_queries": 343872 }
+        }
+      ]
+    },
+    {
+      "name": "Beijing #1 & #2",
+      "desc": "示例：矩形区块（行/列闭区间）",
+      "rect": {
+        "row": [1684, 1687],
+        "col": [772, 779]
+      },
+      "projects": [
+        {
+          "name": "Beijing #1 & #2反hgs检测",
+          "save_dir": "D:\\programs\\wplace_tracker\\images\\beijing",
+          "image_path": "D:\\新建文件夹\\hgs_list.png",
+          "base_coord": {
+            "tl_x": 1685,
+            "tl_y": 775,
+            "px_x": 0,
+            "px_y": 0
+          },
+          "stats": { "colors": false, "contributors": false, "max_queries": 2000 }
+        }
+      ]
+    }
+  ]
+}

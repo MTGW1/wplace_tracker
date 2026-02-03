@@ -1,0 +1,4 @@
+# WPlace Tracker 核心依赖
+requests>=2.31.0
+Pillow>=10.0.0
+aiohttp>=3.9.0
