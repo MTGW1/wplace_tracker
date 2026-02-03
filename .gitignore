@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# 虚拟环境
+venv/
+.venv/
+env/
+
+# IDE配置
+.vscode/
+.idea/
+
+# 编译输出
+dist/
+build/
+*.spec
+
+# 项目相关
+images/
+state/
