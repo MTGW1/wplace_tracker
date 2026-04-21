@@ -4,6 +4,7 @@ from PIL import Image
 from typing import TypedDict, Optional, List, Tuple, Dict
 from io import BytesIO
 import os
+import csv
 import json
 import random
 import threading
@@ -45,8 +46,7 @@ class WPlaceFetcher:
     MAX_WORLD_CY = 2047
     
     def __init__(self, config_path: Optional[str] = None):
-        self.path = os.path.dirname(os.path.abspath(__file__)) # package根路径
-        self.config_path = config_path or os.path.join(self.path,"..", "wplace_chunk_track_config.json") # 默认配置路径(包根的上一级)
+        self.config_path = config_path or "wplace_chunk_track_config.json"
         self.pic_size = 1000
         self.wait_time = 20 * 60  # 20分钟
         
@@ -86,6 +86,7 @@ class WPlaceFetcher:
                 
             with open(self.config_path, 'r', encoding='utf-8') as f:
                 config = json.load(f)
+                self.config_data = config
                 
             # 加载全局配置
             self.wait_time = config.get('wait_minutes', 20) * 60
@@ -98,12 +99,32 @@ class WPlaceFetcher:
             info_rpm = config.get('info_rpm') 
             if info_rpm:
                 self.info_limiter.set_rpm(info_rpm)
+
+            # 将项目配置里的相对路径转为基于配置文件的绝对路径
+            config_dir = os.path.dirname(os.path.abspath(self.config_path))
+            for region_cfg in config.get('regions', []):
+                for proj_cfg in region_cfg.get('projects', []):
+                    if 'save_dir' in proj_cfg and not os.path.isabs(proj_cfg['save_dir']):
+                        proj_cfg['save_dir'] = os.path.join(config_dir, proj_cfg['save_dir'])
+                    if 'image_path' in proj_cfg and not os.path.isabs(proj_cfg['image_path']):
+                        proj_cfg['image_path'] = os.path.join(config_dir, proj_cfg['image_path'])
                 
             # 加载区域配置
             self.regions = self._parse_regions(config.get('regions', []))
             
         except Exception as e:
             logger.error(f"加载配置失败: {e}")
+
+    def _save_config(self):
+        """保存配置"""
+        if not hasattr(self, 'config_data') or not self.config_data:
+            return
+        try:
+            # regions 的引用在 _parse_regions 中直接是从 config_data 过来
+            with open(self.config_path, 'w', encoding='utf-8') as f:
+                json.dump(self.config_data, f, indent=2, ensure_ascii=False)
+        except Exception as e:
+            logger.error(f"保存配置文件失败: {e}")
             
     def _parse_regions(self, regions_config: List[dict]) -> List[RegionConfig]:
         """解析区域配置"""
@@ -257,6 +278,12 @@ class WPlaceFetcher:
                     except Exception as _e:
                         logger.warning(f"保存匹配图失败: {project.get('name','unknown')} - {_e}")
 
+                    # 保存CSV统计信息
+                    try:
+                        self._save_progress_csv(region, project, progress_report, output_dir)
+                    except Exception as _e:
+                        logger.warning(f"保存进度统计CSV失败: {_e}")
+
                     # 启动/更新贡献分析：只在可评估区域内、仅非透明像素；
                     # 状态按 0(未画)/1(已画未识别)/2(已识别) 管理，且每次拼接后刷新 0/1。
                     if project.get('stats', {}).get('contributors'):
@@ -278,10 +305,19 @@ class WPlaceFetcher:
         total_evaluable = getattr(report, 'total_evaluable', None) if not isinstance(report, dict) else report.get('total_evaluable')
         matched = getattr(report, 'matched', None) if not isinstance(report, dict) else report.get('matched')
         percent = getattr(report, 'percent', None) if not isinstance(report, dict) else report.get('percent')
+        
+        # 查找对应项目的 saved_images 数量
+        saved_groups = 0
+        for region in getattr(self, 'regions', []): # 查找保存图片数
+            for proj in region.projects:
+                if proj.get('name') == name:
+                    saved_groups = proj.get('stats', {}).get('saved_images', 0)
+                    break
 
         logger.info(f"\n[进度] 区域[{region_name}] 项目[{name}]")
         logger.info(f"  目标像素: {total_target}, 可评估: {total_evaluable}")
         logger.info(f"  匹配像素: {matched}, 完成度: {percent:.2f}%")
+        logger.info(f"  保存记录: {saved_groups} 组 (总览与匹配图)")
 
         # 颜色统计
         cs = getattr(report, 'color_stats', None) if not isinstance(report, dict) else report.get('color_stats')
@@ -327,6 +363,20 @@ class WPlaceFetcher:
         self.stitched_image.save(filepath, 'PNG')
         logger.success(f"图像已保存: {filepath}")
 
+        # 删除超过上限的区域原图
+        max_images = region.projects[0].get('stats', {}).get('max_saved_images', 5) if region.projects else 5
+        if max_images > 0:
+            import glob
+            pattern = os.path.join(out_dir, f'Wplace_check_{safe_region}_*.png')
+            history_files = sorted(glob.glob(pattern))
+            while len(history_files) > max_images:
+                oldest = history_files.pop(0)
+                try:
+                    os.remove(oldest)
+                    logger.debug(f"清理旧总览图: {oldest}")
+                except Exception as e:
+                    logger.warning(f"无法删除旧图 {oldest}: {e}")
+
         return filepath
 
     def _save_match_image(self, region: RegionConfig, project: dict, progress_report, output_dir: str = "images"):
@@ -359,6 +409,71 @@ class WPlaceFetcher:
         match_img.save(out_path, 'PNG')
         logger.success(f"匹配图保存: {out_path}")
         
+        # 删除超过上限的历史匹配图
+        max_images = project.get('stats', {}).get('max_saved_images', 5)
+        history_files = []
+        if max_images > 0:
+            import glob
+            # 查找同特征的文件
+            pattern = os.path.join(out_dir, f'Wplace_match_{safe_region}_{safe_proj}_*.png')
+            history_files = sorted(glob.glob(pattern))
+            while len(history_files) > max_images:
+                oldest = history_files.pop(0)
+                try:
+                    os.remove(oldest)
+                    logger.debug(f"清理旧匹配图: {oldest}")
+                except Exception as e:
+                    logger.warning(f"无法删除旧匹配图 {oldest}: {e}")
+                    
+        # 统计信息不再存入 config，而是直接使用剩余文件数
+        saved_images = len(history_files) if max_images > 0 else 0
+        stats = project.setdefault('stats', {})
+        stats['saved_images'] = saved_images
+        
+    def _save_progress_csv(self, region: RegionConfig, project: dict, progress_report, output_dir: str = "images"):
+        """保存项目进度统计信息到 CSV 文件"""
+        name = getattr(progress_report, 'name', None) or (project.get('name') if isinstance(project, dict) else 'project')
+        safe_proj = ''.join(c for c in name if c.isalnum() or c in ('-', '_')) or 'project'
+        safe_region = ''.join(c for c in region.name if c.isalnum() or c in ('-', '_')) or 'region'
+        
+        # 确定输出目录：优先使用项目配置的 save_dir
+        save_dir = project.get('save_dir')
+        if save_dir:
+            out_dir = save_dir
+        else:
+            base_dir = os.path.dirname(os.path.abspath(__file__))
+            out_dir = os.path.normpath(os.path.join(base_dir, '..', output_dir, safe_region, safe_proj))
+            
+        os.makedirs(out_dir, exist_ok=True)
+        csv_path = os.path.join(out_dir, f'progress_stats.csv')
+        
+        file_exists = os.path.exists(csv_path)
+        timestamp = time.strftime('%Y%m%d-%H%M%S')
+        total_target = getattr(progress_report, 'total_target', 0)
+        total_evaluable = getattr(progress_report, 'total_evaluable', 0)
+        matched = getattr(progress_report, 'matched', 0)
+        percent = getattr(progress_report, 'percent', 0.0)
+        color_stats = getattr(progress_report, 'color_stats', [])
+        
+        # 将颜色统计格式化为 "颜色名:已匹配/目标(百分比)|..." 字符串
+        color_str = ""
+        if color_stats:
+            parts = []
+            for sc in color_stats:
+                pct = sc.get('percent', 0)
+                parts.append(f"{sc['color']}:{sc['matched']}/{sc['target']}({pct:.1f}%)")
+            color_str = "|".join(parts)
+        
+        try:
+            with open(csv_path, mode='a', encoding='utf-8-sig', newline='') as f:
+                writer = csv.writer(f)
+                if not file_exists:
+                    writer.writerow(['记录时间(Timestamp)', '区域(Region)', '项目(Project)', '目标像素(Target)', '可评估像素(Evaluable)', '匹配像素(Matched)', '完成度% (Percent)', '颜色统计(Color Stats)'])
+                writer.writerow([timestamp, region.name, name, total_target, total_evaluable, matched, f"{percent:.4f}", color_str])
+        except Exception as e:
+            logger.error(f"保存进度统计CSV失败: {e}")
+            raise
+
     async def run_continuous_monitoring(self, output_dir: str = "images", iterations: Optional[int] = None):
         """持续监控模式"""
         count = 0

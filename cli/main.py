@@ -22,6 +22,19 @@ def main():
     parser.add_argument("--rpm", type=int, help="请求速率限制")
     
     args = parser.parse_args()
+    if not args.config:
+        # 查找上级目录中的默认配置文件
+        dir_path = os.path.dirname(os.path.abspath(__file__))
+        default_config = os.path.join(dir_path, "wplace_chunk_track_config.json")
+        parent_config = os.path.join(os.path.dirname(dir_path), "wplace_chunk_track_config.json")
+        
+        if os.path.isfile(default_config):
+            args.config = default_config
+        elif os.path.isfile(parent_config):
+            args.config = parent_config
+            
+        if args.config:
+            logger.info(f"使用默认配置文件: {args.config}")
     
     # 创建抓取器
     fetcher = WPlaceFetcher(args.config)
